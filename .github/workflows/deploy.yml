@@ -1,0 +1,44 @@
+name: Deploy to Production
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prod-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'dr-basalt/linkedin-pods-test'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger deploy webhook
+        env:
+          DEPLOY_URL: ${{ secrets.DOK_DEPLOY_URL }}
+        shell: bash
+        run: |
+          if [ -z "$DEPLOY_URL" ]; then
+            echo "Missing secret DOK_DEPLOY_URL. Please add it in repository Settings > Secrets and variables > Actions." >&2
+            exit 1
+          fi
+          echo "Calling deployment endpoint..."
+          http_code=$(curl -sS -o response.txt -w "%{http_code}" -X POST "$DEPLOY_URL" \
+            -H "Accept: application/json" \
+            -A "github-actions-deployer/1.0")
+          if [ "$http_code" -ge 400 ]; then
+            echo "POST failed with $http_code, trying GET..."
+            http_code=$(curl -sS -o response.txt -w "%{http_code}" "$DEPLOY_URL" \
+              -H "Accept: application/json" \
+              -A "github-actions-deployer/1.0")
+          fi
+          echo "Response code: $http_code"
+          echo "Response body:" && sed -e 's/^/  /' response.txt || true
+          if [ "$http_code" -ge 400 ]; then
+            echo "Deployment trigger failed with status $http_code" >&2
+            exit 1
+          fi
